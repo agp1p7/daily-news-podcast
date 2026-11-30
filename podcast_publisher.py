@@ -112,8 +112,19 @@ async def synthesize_edge_tts(
         ) from exc
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate, pitch=pitch)
-    await communicate.save(str(output_path))
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            communicate = edge_tts.Communicate(
+                text=text, voice=voice, rate=rate, pitch=pitch
+            )
+            await communicate.save(str(output_path))
+            return
+        except Exception as exc:
+            last_exc = exc
+            await asyncio.sleep(1.0 * (attempt + 1))
+    assert last_exc is not None
+    raise last_exc
 
 
 def strip_id3v2(mp3_bytes: bytes) -> bytes:
@@ -137,7 +148,7 @@ def parse_dialogue_segments(script_text: str) -> list[tuple[str, str]]:
     import re
 
     pattern = re.compile(
-        r"^(?:(A|小雨|女|HostA)|(B|阿哲|雲哲|男|HostB))\s*[:：]\s*(.+)$",
+        r"^(?:(A|小雨|女|HostA)|(B|曉臻|阿哲|雲哲|男|HostB))\s*[:：]\s*(.+)$",
         re.IGNORECASE,
     )
     turns: list[tuple[str, str]] = []
@@ -181,27 +192,17 @@ async def synthesize_dialogue_mp3(
         return
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         tmp = Path(tmpdir)
-
-        async def synth_one(idx: int, speaker: str, text: str) -> Path:
-            seg_path = tmp / f"seg_{idx:03d}.mp3"
+        chunks: list[bytes] = []
+        for i, (speaker, text) in enumerate(turns):
+            seg_path = tmp / f"seg_{i:03d}.mp3"
             voice = voice_a if speaker == "A" else voice_b
             pitch = "+2Hz" if speaker == "A" else "-2Hz"
             await synthesize_edge_tts(text, seg_path, voice=voice, rate=rate, pitch=pitch)
-            return seg_path
-
-        # Synthesize sequentially or in small batches to avoid edge-tts rate limiting
-        sem = asyncio.Semaphore(3)
-
-        async def guarded(idx: int, speaker: str, text: str) -> Path:
-            async with sem:
-                return await synth_one(idx, speaker, text)
-
-        seg_paths = await asyncio.gather(
-            *(guarded(i, spk, txt) for i, (spk, txt) in enumerate(turns))
-        )
-        chunks = [strip_id3v2(p.read_bytes()) for p in seg_paths]
+            chunks.append(strip_id3v2(seg_path.read_bytes()))
+            if i + 1 < len(turns):
+                await asyncio.sleep(0.25)
         output_path.write_bytes(b"".join(chunks))
 
 
@@ -374,7 +375,7 @@ def cmd_publish(args: argparse.Namespace) -> None:
         raise SystemExit("ERROR: Script file is empty.")
 
     voice = args.voice or cfg.get("voice", "zh-TW-HsiaoYuNeural")
-    voice_b = args.voice_b or cfg.get("voice_b", "zh-TW-YunJheNeural")
+    voice_b = args.voice_b or cfg.get("voice_b", "zh-TW-HsiaoChenNeural")
     rate = args.rate or cfg.get("rate", "+18%")
     filename = f"{args.date}.mp3"
     mp3_path = EPISODES_DIR / filename

@@ -8,7 +8,7 @@
   "category": "News",
   "subcategory": "Daily News",
   "voice": "zh-TW-HsiaoYuNeural",
-  "voice_b": "zh-TW-YunJheNeural",
+  "voice_b": "zh-TW-HsiaoChenNeural",
   "rate": "+18%",
   "max_episodes": 60
 }
