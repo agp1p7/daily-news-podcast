@@ -362,7 +362,7 @@ def synthesize_gemini_tts(
     else:
         clean_text = "\n\n".join(txt for _, txt in turns)
         requests_data = []
-        for para_chunk in _chunk_paragraphs(clean_text, max_chars=900):
+        for para_chunk in _chunk_paragraphs(clean_text, max_chars=3000):
             prompt = (
                 "請以台灣專業國際新聞女主播的沉穩、清晰、節奏明快且自然的口吻播報以下新聞內容：\n\n"
                 + para_chunk
