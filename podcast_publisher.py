@@ -206,6 +206,144 @@ async def synthesize_dialogue_mp3(
         output_path.write_bytes(b"".join(chunks))
 
 
+def load_env_value(key: str) -> str:
+    import os
+
+    val = os.environ.get(key, "").strip()
+    if val:
+        return val
+    env_path = ROOT_DIR / ".env"
+    if env_path.is_file():
+        for raw in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() == key:
+                return v.strip().strip('"').strip("'")
+    return ""
+
+
+def pcm_to_mp3(pcm_bytes: bytes, sample_rate: int = 24000, bit_rate: int = 64) -> bytes:
+    try:
+        import lameenc  # type: ignore
+    except ImportError as exc:
+        raise SystemExit(
+            "ERROR: `lameenc` is not installed. Run `pip install lameenc` first."
+        ) from exc
+
+    encoder = lameenc.Encoder()
+    encoder.set_bit_rate(bit_rate)
+    encoder.set_in_sample_rate(sample_rate)
+    encoder.set_channels(1)
+    encoder.set_quality(2)
+    return bytes(encoder.encode(pcm_bytes) + encoder.flush())
+
+
+def _chunk_dialogue_turns(
+    turns: list[tuple[str, str]], max_chars: int = 1200
+) -> list[list[tuple[str, str]]]:
+    chunks: list[list[tuple[str, str]]] = []
+    cur: list[tuple[str, str]] = []
+    cur_len = 0
+    for spk, txt in turns:
+        if cur and cur_len + len(txt) > max_chars:
+            chunks.append(cur)
+            cur = []
+            cur_len = 0
+        cur.append((spk, txt))
+        cur_len += len(txt)
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def synthesize_gemini_tts(
+    script_text: str,
+    output_path: Path,
+    model: str = "gemini-2.5-flash-preview-tts",
+    voice_a: str = "Kore",
+    voice_b: str = "Puck",
+) -> None:
+    import base64
+    import time
+    import urllib.error
+    import urllib.request
+
+    api_key = load_env_value("GEMINI_API_KEY") or load_env_value("GOOGLE_API_KEY")
+    if not api_key:
+        raise SystemExit(
+            "ERROR: GEMINI_API_KEY is not set. Add `GEMINI_API_KEY=...` to `.env`."
+        )
+
+    turns = parse_dialogue_segments(script_text)
+    chunks = _chunk_dialogue_turns(turns, max_chars=1200)
+    endpoint = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        f"?key={api_key}"
+    )
+
+    pcm_parts: list[bytes] = []
+    for idx, chunk in enumerate(chunks):
+        dialogue_lines = "\n".join(
+            f"{'小雨' if spk == 'A' else '阿哲'}: {txt}" for spk, txt in chunk
+        )
+        prompt = (
+            "請以台灣繁體中文 Podcast 雙人主持人的自然聊天節奏，語速偏快、口氣生動有互動感地唸出以下對話：\n\n"
+            + dialogue_lines
+        )
+        payload = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "multiSpeakerVoiceConfig": {
+                        "speakerVoiceConfigs": [
+                            {
+                                "speaker": "小雨",
+                                "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_a}},
+                            },
+                            {
+                                "speaker": "阿哲",
+                                "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_b}},
+                            },
+                        ]
+                    }
+                },
+            },
+        }
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        last_err: Exception | None = None
+        for attempt in range(3):
+            req = urllib.request.Request(
+                endpoint,
+                data=data,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=180) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                parts = body["candidates"][0]["content"]["parts"]
+                inline = next(
+                    (p["inlineData"] for p in parts if "inlineData" in p), None
+                )
+                if not inline or not inline.get("data"):
+                    raise RuntimeError(f"Missing audio data in Gemini response: {body}")
+                pcm_parts.append(base64.b64decode(inline["data"]))
+                last_err = None
+                break
+            except (urllib.error.HTTPError, urllib.error.URLError, KeyError, RuntimeError) as exc:
+                last_err = exc
+                time.sleep(2.0 * (attempt + 1))
+        if last_err is not None:
+            raise SystemExit(f"ERROR: Gemini TTS failed on chunk {idx + 1}: {last_err}")
+
+    mp3_bytes = pcm_to_mp3(b"".join(pcm_parts), sample_rate=24000, bit_rate=64)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_bytes(mp3_bytes)
+
+
 def load_episodes() -> list[dict[str, Any]]:
     if not EPISODES_META_PATH.is_file():
         return []
@@ -374,17 +512,27 @@ def cmd_publish(args: argparse.Namespace) -> None:
     if not script_text:
         raise SystemExit("ERROR: Script file is empty.")
 
+    engine = args.engine or cfg.get("engine", "edge")
     voice = args.voice or cfg.get("voice", "zh-TW-HsiaoYuNeural")
     voice_b = args.voice_b or cfg.get("voice_b", "zh-TW-HsiaoChenNeural")
     rate = args.rate or cfg.get("rate", "+18%")
     filename = f"{args.date}.mp3"
     mp3_path = EPISODES_DIR / filename
 
-    asyncio.run(
-        synthesize_dialogue_mp3(
-            script_text, mp3_path, voice_a=voice, voice_b=voice_b, rate=rate
+    if engine == "gemini":
+        synthesize_gemini_tts(
+            script_text,
+            mp3_path,
+            model=cfg.get("gemini_model", "gemini-2.5-flash-preview-tts"),
+            voice_a=cfg.get("gemini_voice_a", "Kore"),
+            voice_b=cfg.get("gemini_voice_b", "Puck"),
         )
-    )
+    else:
+        asyncio.run(
+            synthesize_dialogue_mp3(
+                script_text, mp3_path, voice_a=voice, voice_b=voice_b, rate=rate
+            )
+        )
 
     size_bytes = mp3_path.stat().st_size
     duration_sec = estimate_mp3_duration_seconds(mp3_path)
@@ -502,9 +650,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_pub.add_argument("--script", required=True, help="Path to UTF-8 spoken script text file")
     p_pub.add_argument("--title", help="Episode title")
     p_pub.add_argument("--summary", help="Episode summary/show notes")
+    p_pub.add_argument("--engine", choices=["edge", "gemini"], help="TTS engine (edge or gemini)")
     p_pub.add_argument("--voice", help="Host A edge-tts voice (e.g. zh-TW-HsiaoYuNeural)")
     p_pub.add_argument("--voice-b", help="Host B edge-tts voice (e.g. zh-TW-YunJheNeural)")
-    p_pub.add_argument("--rate", help="Speech rate (e.g. +15%, +20%)")
+    p_pub.add_argument("--rate", help="Speech rate (e.g. +15%%, +20%%)")
     p_pub.add_argument("--push", action="store_true", help="Commit & push docs/ to GitHub")
     p_pub.set_defaults(func=cmd_publish)
 
