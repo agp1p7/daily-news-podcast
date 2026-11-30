@@ -224,7 +224,45 @@ def load_env_value(key: str) -> str:
     return ""
 
 
-def pcm_to_mp3(pcm_bytes: bytes, sample_rate: int = 24000, bit_rate: int = 64) -> bytes:
+def pcm_to_mp3(
+    pcm_bytes: bytes, sample_rate: int = 24000, bit_rate: int = 64, speed: float = 1.0
+) -> bytes:
+    if abs(speed - 1.0) > 0.01:
+        try:
+            import imageio_ffmpeg  # type: ignore
+
+            ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+            proc = subprocess.run(
+                [
+                    ffmpeg_exe,
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "s16le",
+                    "-ar",
+                    str(sample_rate),
+                    "-ac",
+                    "1",
+                    "-i",
+                    "pipe:0",
+                    "-filter:a",
+                    f"atempo={speed:.2f}",
+                    "-b:a",
+                    f"{bit_rate}k",
+                    "-f",
+                    "mp3",
+                    "pipe:1",
+                ],
+                input=pcm_bytes,
+                capture_output=True,
+                check=True,
+            )
+            if proc.stdout:
+                return proc.stdout
+        except Exception as exc:
+            print(f"WARN: ffmpeg atempo failed ({exc}); falling back to 1.0x lameenc", file=sys.stderr)
+
     try:
         import lameenc  # type: ignore
     except ImportError as exc:
@@ -258,12 +296,31 @@ def _chunk_dialogue_turns(
     return chunks
 
 
+def _chunk_paragraphs(text: str, max_chars: int = 900) -> list[str]:
+    paras = [p.strip() for p in text.splitlines() if p.strip()]
+    chunks: list[str] = []
+    cur: list[str] = []
+    cur_len = 0
+    for p in paras:
+        if cur and cur_len + len(p) > max_chars:
+            chunks.append("\n\n".join(cur))
+            cur = []
+            cur_len = 0
+        cur.append(p)
+        cur_len += len(p)
+    if cur:
+        chunks.append("\n\n".join(cur))
+    return chunks
+
+
 def synthesize_gemini_tts(
     script_text: str,
     output_path: Path,
     model: str = "gemini-2.5-flash-preview-tts",
     voice_a: str = "Kore",
     voice_b: str = "Puck",
+    mode: str = "single",
+    speed: float = 1.15,
 ) -> None:
     import base64
     import time
@@ -277,39 +334,49 @@ def synthesize_gemini_tts(
         )
 
     turns = parse_dialogue_segments(script_text)
-    chunks = _chunk_dialogue_turns(turns, max_chars=1200)
+    use_dialogue = mode == "dialogue" and len(turns) > 1
     endpoint = (
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         f"?key={api_key}"
     )
 
+    if use_dialogue:
+        requests_data: list[tuple[str, dict[str, Any]]] = []
+        for chunk in _chunk_dialogue_turns(turns, max_chars=1200):
+            dialogue_lines = "\n".join(
+                f"{'小雨' if spk == 'A' else '阿哲'}: {txt}" for spk, txt in chunk
+            )
+            prompt = (
+                "請以台灣繁體中文 Podcast 雙人主持人的自然聊天節奏，語速偏快、口氣生動有互動感地唸出以下對話：\n\n"
+                + dialogue_lines
+            )
+            speech_cfg: dict[str, Any] = {
+                "multiSpeakerVoiceConfig": {
+                    "speakerVoiceConfigs": [
+                        {"speaker": "小雨", "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_a}}},
+                        {"speaker": "阿哲", "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_b}}},
+                    ]
+                }
+            }
+            requests_data.append((prompt, speech_cfg))
+    else:
+        clean_text = "\n\n".join(txt for _, txt in turns)
+        requests_data = []
+        for para_chunk in _chunk_paragraphs(clean_text, max_chars=900):
+            prompt = (
+                "請以台灣專業國際新聞女主播的沉穩、清晰、節奏明快且自然的口吻播報以下新聞內容：\n\n"
+                + para_chunk
+            )
+            speech_cfg = {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_a}}}
+            requests_data.append((prompt, speech_cfg))
+
     pcm_parts: list[bytes] = []
-    for idx, chunk in enumerate(chunks):
-        dialogue_lines = "\n".join(
-            f"{'小雨' if spk == 'A' else '阿哲'}: {txt}" for spk, txt in chunk
-        )
-        prompt = (
-            "請以台灣繁體中文 Podcast 雙人主持人的自然聊天節奏，語速偏快、口氣生動有互動感地唸出以下對話：\n\n"
-            + dialogue_lines
-        )
+    for idx, (prompt, speech_cfg) in enumerate(requests_data):
         payload = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
-                "speechConfig": {
-                    "multiSpeakerVoiceConfig": {
-                        "speakerVoiceConfigs": [
-                            {
-                                "speaker": "小雨",
-                                "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_a}},
-                            },
-                            {
-                                "speaker": "阿哲",
-                                "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_b}},
-                            },
-                        ]
-                    }
-                },
+                "speechConfig": speech_cfg,
             },
         }
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -339,7 +406,7 @@ def synthesize_gemini_tts(
         if last_err is not None:
             raise SystemExit(f"ERROR: Gemini TTS failed on chunk {idx + 1}: {last_err}")
 
-    mp3_bytes = pcm_to_mp3(b"".join(pcm_parts), sample_rate=24000, bit_rate=64)
+    mp3_bytes = pcm_to_mp3(b"".join(pcm_parts), sample_rate=24000, bit_rate=64, speed=speed)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_bytes(mp3_bytes)
 
@@ -405,7 +472,8 @@ def build_rss_xml(cfg: dict[str, Any], episodes: list[dict[str, Any]]) -> str:
         lines.append("    </image>")
 
     for ep in episodes:
-        audio_url = f"{base_url}/episodes/{ep['filename']}"
+        ver = f"?v={ep['v']}" if ep.get("v") else ""
+        audio_url = f"{base_url}/episodes/{ep['filename']}{ver}"
         pub_dt = dt.datetime.fromisoformat(ep["published_at"])
         pub_rfc2822 = email.utils.format_datetime(pub_dt)
         guid = f"daily-news-briefing-{ep['date']}"
@@ -433,13 +501,14 @@ def build_index_html(cfg: dict[str, Any], episodes: list[dict[str, Any]]) -> str
     feed_url = f"{base_url}/feed.xml"
     cards = []
     for ep in episodes:
+        ver = f"?v={ep['v']}" if ep.get("v") else ""
         cards.append(
             f"""
       <article class="card">
         <div class="meta">{html.escape(ep['date'])} · 時長 {html.escape(ep['duration'])}</div>
         <h2>{html.escape(ep['title'])}</h2>
         <p>{html.escape(ep['summary'])}</p>
-        <audio controls preload="none" src="./episodes/{html.escape(ep['filename'])}"></audio>
+        <audio controls preload="none" src="./episodes/{html.escape(ep['filename'])}{ver}"></audio>
       </article>"""
         )
     cards_html = "\n".join(cards) if cards else '<p class="empty">尚無已發布集數。</p>'
@@ -526,6 +595,8 @@ def cmd_publish(args: argparse.Namespace) -> None:
             model=cfg.get("gemini_model", "gemini-2.5-flash-preview-tts"),
             voice_a=cfg.get("gemini_voice_a", "Kore"),
             voice_b=cfg.get("gemini_voice_b", "Puck"),
+            mode=cfg.get("gemini_mode", "single"),
+            speed=float(cfg.get("gemini_speed", 1.15)),
         )
     else:
         asyncio.run(
@@ -539,7 +610,7 @@ def cmd_publish(args: argparse.Namespace) -> None:
     duration_str = format_duration(duration_sec)
     published_at = dt.datetime.now(TAIPEI_TZ).replace(microsecond=0).isoformat()
 
-    title = args.title or f"{args.date}｜每日國際政經新聞簡報"
+    title = args.title or f"{args.date}｜每日國際政經新聞"
     summary = args.summary or f"{args.date} 國際政治、外交、金融與總體經濟重大新聞播報。"
 
     episodes = [e for e in load_episodes() if e.get("date") != args.date]
@@ -554,6 +625,7 @@ def cmd_publish(args: argparse.Namespace) -> None:
             "duration_seconds": duration_sec,
             "duration": duration_str,
             "voice": voice,
+            "v": int(dt.datetime.now(TAIPEI_TZ).timestamp()),
             "published_at": published_at,
         },
     )
