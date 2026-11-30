@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>每日國際政經新聞簡報</title>
+  <link rel="alternate" type="application/rss+xml" title="每日國際政經新聞簡報" href="./feed.xml" />
+  <style>
+    :root { color-scheme: light dark; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif; max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; line-height: 1.65; }
+    header { margin-bottom: 28px; padding-bottom: 20px; border-bottom: 1px solid #8884; }
+    h1 { margin: 0 0 8px; font-size: 1.8rem; }
+    .desc { color: #666; margin: 0 0 16px; }
+    .rss-box { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .rss-box code { background: #8882; padding: 6px 10px; border-radius: 6px; font-size: 0.9rem; word-break: break-all; }
+    .btn { background: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 7px 14px; cursor: pointer; text-decoration: none; font-size: 0.9rem; }
+    .card { border: 1px solid #8883; border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+    .meta { font-size: 0.85rem; color: #777; margin-bottom: 4px; }
+    .card h2 { margin: 0 0 8px; font-size: 1.15rem; }
+    .card p { margin: 0 0 12px; font-size: 0.95rem; }
+    audio { width: 100%; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🎙️ 每日國際政經新聞簡報</h1>
+    <p class="desc">每日於台北時間 08:00 自動整理過去 24 小時內最具全球影響力的國際政治、外交、金融與總體經濟新聞，經交叉查證後以繁體中文口語播報。</p>
+    <div class="rss-box">
+      <a class="btn" href="./feed.xml">RSS Feed</a>
+      <code id="rss-url">https://agp1p7.github.io/daily-news-podcast/feed.xml</code>
+      <button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('rss-url').textContent)">複製 RSS 網址</button>
+    </div>
+  </header>
+  <main>
+
+      <article class="card">
+        <div class="meta">2026-11-30 · 時長 04:31</div>
+        <h2>2026-11-30｜每日國際政經新聞簡報</h2>
+        <p>OPEC+ 延後 2027 配額、瑞士公投鬆綁 36 國軍售、伊朗里亞爾破 300 萬、以色列團結談判破局、挪威承諾 2027 援烏 70 億美元。</p>
+        <audio controls preload="none" src="./episodes/2026-11-30.mp3"></audio>
+      </article>
+  </main>
+</body>
+</html>

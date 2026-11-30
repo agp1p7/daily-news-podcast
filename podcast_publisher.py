@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""
+Daily International News Podcast generator & GitHub Pages RSS publisher.
+
+Workflow:
+  1. Synthesizes a single-host Traditional Chinese MP3 via `edge-tts`.
+  2. Computes exact file size and MP3 duration (pure Python, no ffmpeg needed).
+  3. Updates `docs/episodes/episodes.json` (deduplicated by date, rolling retention).
+  4. Regenerates standards-compliant Podcast RSS 2.0 + iTunes XML (`docs/feed.xml`)
+     and a clean web player page (`docs/index.html`) for GitHub Pages (`/docs`).
+  5. Optionally commits & pushes `docs/` to GitHub (`--push`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import datetime as dt
+import email.utils
+import html
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+from xml.sax.saxutils import escape as xml_escape
+
+ROOT_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = ROOT_DIR / "podcast_config.json"
+DOCS_DIR = ROOT_DIR / "docs"
+EPISODES_DIR = DOCS_DIR / "episodes"
+EPISODES_META_PATH = EPISODES_DIR / "episodes.json"
+FEED_PATH = DOCS_DIR / "feed.xml"
+INDEX_PATH = DOCS_DIR / "index.html"
+
+TAIPEI_TZ = dt.timezone(dt.timedelta(hours=8))
+
+# MPEG Layer III bitrate lookup tables (kbps)
+BITRATE_MPEG1_L3 = [
+    0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0
+]
+BITRATE_MPEG2_L3 = [
+    0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0
+]
+
+
+def load_config() -> dict[str, Any]:
+    if not CONFIG_PATH.is_file():
+        raise SystemExit(f"ERROR: Config file not found at {CONFIG_PATH}")
+    return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+
+
+def save_config(cfg: dict[str, Any]) -> None:
+    CONFIG_PATH.write_text(
+        json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def estimate_mp3_duration_seconds(mp3_path: Path) -> int:
+    """Estimate CBR MP3 duration in seconds by parsing the first valid MPEG frame header."""
+    data = mp3_path.read_bytes()
+    file_size = len(data)
+    offset = 0
+
+    # Skip ID3v2 header if present
+    if len(data) >= 10 and data[:3] == b"ID3":
+        size = (
+            ((data[6] & 0x7F) << 21)
+            | ((data[7] & 0x7F) << 14)
+            | ((data[8] & 0x7F) << 7)
+            | (data[9] & 0x7F)
+        )
+        offset = 10 + size
+
+    bitrate_kbps = 48  # Default fallback for edge-tts (24kHz 48kbps)
+    limit = min(len(data) - 4, offset + 4096)
+    for i in range(offset, max(offset, limit)):
+        b1, b2, b3 = data[i], data[i + 1], data[i + 2]
+        if b1 == 0xFF and (b2 & 0xE0) == 0xE0:
+            version_bits = (b2 >> 3) & 0x03
+            layer_bits = (b2 >> 1) & 0x03
+            bitrate_idx = (b3 >> 4) & 0x0F
+            if layer_bits == 0x01 and 1 <= bitrate_idx <= 14:  # Layer III
+                if version_bits == 0x03:  # MPEG 1
+                    bitrate_kbps = BITRATE_MPEG1_L3[bitrate_idx]
+                elif version_bits in (0x00, 0x02):  # MPEG 2 / 2.5
+                    bitrate_kbps = BITRATE_MPEG2_L3[bitrate_idx]
+                break
+
+    audio_bytes = max(0, file_size - offset)
+    if bitrate_kbps <= 0:
+        return 0
+    return max(1, int(round((audio_bytes * 8) / (bitrate_kbps * 1000))))
+
+
+def format_duration(seconds: int) -> str:
+    hrs, rem = divmod(max(0, seconds), 3600)
+    mins, secs = divmod(rem, 60)
+    if hrs > 0:
+        return f"{hrs:02d}:{mins:02d}:{secs:02d}"
+    return f"{mins:02d}:{secs:02d}"
+
+
+async def synthesize_edge_tts(
+    text: str, output_path: Path, voice: str, rate: str
+) -> None:
+    try:
+        import edge_tts  # type: ignore
+    except ImportError as exc:
+        raise SystemExit(
+            "ERROR: `edge-tts` is not installed. Run `pip install edge-tts` first."
+        ) from exc
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate)
+    await communicate.save(str(output_path))
+
+
+def load_episodes() -> list[dict[str, Any]]:
+    if not EPISODES_META_PATH.is_file():
+        return []
+    return json.loads(EPISODES_META_PATH.read_text(encoding="utf-8"))
+
+
+def save_episodes(episodes: list[dict[str, Any]]) -> None:
+    EPISODES_DIR.mkdir(parents=True, exist_ok=True)
+    EPISODES_META_PATH.write_text(
+        json.dumps(episodes, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def build_rss_xml(cfg: dict[str, Any], episodes: list[dict[str, Any]]) -> str:
+    base_url = cfg["base_url"].rstrip("/")
+    feed_url = f"{base_url}/feed.xml"
+    cover_file = None
+    for candidate in ("cover.jpg", "cover.png"):
+        if (DOCS_DIR / candidate).is_file():
+            cover_file = f"{base_url}/{candidate}"
+            break
+
+    now_rfc2822 = email.utils.format_datetime(dt.datetime.now(TAIPEI_TZ))
+
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<rss version="2.0"',
+        '     xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"',
+        '     xmlns:atom="http://www.w3.org/2005/Atom">',
+        "  <channel>",
+        f"    <title>{xml_escape(cfg['podcast_title'])}</title>",
+        f"    <link>{xml_escape(base_url)}/</link>",
+        f"    <language>{xml_escape(cfg.get('language', 'zh-TW'))}</language>",
+        f"    <description>{xml_escape(cfg['podcast_description'])}</description>",
+        f"    <lastBuildDate>{now_rfc2822}</lastBuildDate>",
+        f'    <atom:link href="{xml_escape(feed_url)}" rel="self" type="application/rss+xml" />',
+        f"    <itunes:author>{xml_escape(cfg.get('author', cfg['podcast_title']))}</itunes:author>",
+        f"    <itunes:subtitle>{xml_escape(cfg.get('podcast_subtitle', ''))}</itunes:subtitle>",
+        f"    <itunes:summary>{xml_escape(cfg['podcast_description'])}</itunes:summary>",
+        "    <itunes:explicit>false</itunes:explicit>",
+        "    <itunes:type>episodic</itunes:type>",
+    ]
+
+    category = cfg.get("category", "News")
+    subcategory = cfg.get("subcategory", "Daily News")
+    if subcategory:
+        lines.append(f'    <itunes:category text="{xml_escape(category)}">')
+        lines.append(f'      <itunes:category text="{xml_escape(subcategory)}" />')
+        lines.append("    </itunes:category>")
+    else:
+        lines.append(f'    <itunes:category text="{xml_escape(category)}" />')
+
+    if cover_file:
+        lines.append(f'    <itunes:image href="{xml_escape(cover_file)}" />')
+        lines.append("    <image>")
+        lines.append(f"      <url>{xml_escape(cover_file)}</url>")
+        lines.append(f"      <title>{xml_escape(cfg['podcast_title'])}</title>")
+        lines.append(f"      <link>{xml_escape(base_url)}/</link>")
+        lines.append("    </image>")
+
+    for ep in episodes:
+        audio_url = f"{base_url}/episodes/{ep['filename']}"
+        pub_dt = dt.datetime.fromisoformat(ep["published_at"])
+        pub_rfc2822 = email.utils.format_datetime(pub_dt)
+        guid = f"daily-news-briefing-{ep['date']}"
+        lines.extend(
+            [
+                "    <item>",
+                f"      <title>{xml_escape(ep['title'])}</title>",
+                f"      <description>{xml_escape(ep['summary'])}</description>",
+                f"      <itunes:summary>{xml_escape(ep['summary'])}</itunes:summary>",
+                f'      <guid isPermaLink="false">{xml_escape(guid)}</guid>',
+                f"      <pubDate>{pub_rfc2822}</pubDate>",
+                f'      <enclosure url="{xml_escape(audio_url)}" length="{ep["bytes"]}" type="audio/mpeg" />',
+                f"      <itunes:duration>{xml_escape(ep['duration'])}</itunes:duration>",
+                "      <itunes:explicit>false</itunes:explicit>",
+                "    </item>",
+            ]
+        )
+
+    lines.extend(["  </channel>", "</rss>", ""])
+    return "\n".join(lines)
+
+
+def build_index_html(cfg: dict[str, Any], episodes: list[dict[str, Any]]) -> str:
+    base_url = cfg["base_url"].rstrip("/")
+    feed_url = f"{base_url}/feed.xml"
+    cards = []
+    for ep in episodes:
+        cards.append(
+            f"""
+      <article class="card">
+        <div class="meta">{html.escape(ep['date'])} · 時長 {html.escape(ep['duration'])}</div>
+        <h2>{html.escape(ep['title'])}</h2>
+        <p>{html.escape(ep['summary'])}</p>
+        <audio controls preload="none" src="./episodes/{html.escape(ep['filename'])}"></audio>
+      </article>"""
+        )
+    cards_html = "\n".join(cards) if cards else '<p class="empty">尚無已發布集數。</p>'
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{html.escape(cfg['podcast_title'])}</title>
+  <link rel="alternate" type="application/rss+xml" title="{html.escape(cfg['podcast_title'])}" href="./feed.xml" />
+  <style>
+    :root {{ color-scheme: light dark; }}
+    body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif; max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; line-height: 1.65; }}
+    header {{ margin-bottom: 28px; padding-bottom: 20px; border-bottom: 1px solid #8884; }}
+    h1 {{ margin: 0 0 8px; font-size: 1.8rem; }}
+    .desc {{ color: #666; margin: 0 0 16px; }}
+    .rss-box {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }}
+    .rss-box code {{ background: #8882; padding: 6px 10px; border-radius: 6px; font-size: 0.9rem; word-break: break-all; }}
+    .btn {{ background: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 7px 14px; cursor: pointer; text-decoration: none; font-size: 0.9rem; }}
+    .card {{ border: 1px solid #8883; border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }}
+    .meta {{ font-size: 0.85rem; color: #777; margin-bottom: 4px; }}
+    .card h2 {{ margin: 0 0 8px; font-size: 1.15rem; }}
+    .card p {{ margin: 0 0 12px; font-size: 0.95rem; }}
+    audio {{ width: 100%; }}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🎙️ {html.escape(cfg['podcast_title'])}</h1>
+    <p class="desc">{html.escape(cfg['podcast_description'])}</p>
+    <div class="rss-box">
+      <a class="btn" href="./feed.xml">RSS Feed</a>
+      <code id="rss-url">{html.escape(feed_url)}</code>
+      <button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('rss-url').textContent)">複製 RSS 網址</button>
+    </div>
+  </header>
+  <main>
+{cards_html}
+  </main>
+</body>
+</html>
+"""
+
+
+def write_feed_and_index(cfg: dict[str, Any], episodes: list[dict[str, Any]]) -> None:
+    DOCS_DIR.mkdir(parents=True, exist_ok=True)
+    FEED_PATH.write_text(build_rss_xml(cfg, episodes), encoding="utf-8")
+    INDEX_PATH.write_text(build_index_html(cfg, episodes), encoding="utf-8")
+
+
+def git_push_docs(date_str: str) -> None:
+    subprocess.run(["git", "add", "docs"], cwd=ROOT_DIR, check=True)
+    diff = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=ROOT_DIR)
+    if diff.returncode == 0:
+        return
+    subprocess.run(
+        ["git", "commit", "-m", f"Podcast: {date_str}"], cwd=ROOT_DIR, check=True
+    )
+    subprocess.run(["git", "push"], cwd=ROOT_DIR, check=True)
+
+
+def cmd_publish(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    script_path = Path(args.script)
+    if not script_path.is_file():
+        raise SystemExit(f"ERROR: Script file not found: {script_path}")
+
+    script_text = script_path.read_text(encoding="utf-8").strip()
+    if not script_text:
+        raise SystemExit("ERROR: Script file is empty.")
+
+    voice = args.voice or cfg.get("voice", "zh-TW-HsiaoChenNeural")
+    rate = args.rate or cfg.get("rate", "+0%")
+    filename = f"{args.date}.mp3"
+    mp3_path = EPISODES_DIR / filename
+
+    asyncio.run(synthesize_edge_tts(script_text, mp3_path, voice=voice, rate=rate))
+
+    size_bytes = mp3_path.stat().st_size
+    duration_sec = estimate_mp3_duration_seconds(mp3_path)
+    duration_str = format_duration(duration_sec)
+    published_at = dt.datetime.now(TAIPEI_TZ).replace(microsecond=0).isoformat()
+
+    title = args.title or f"{args.date}｜每日國際政經新聞簡報"
+    summary = args.summary or f"{args.date} 國際政治、外交、金融與總體經濟重大新聞播報。"
+
+    episodes = [e for e in load_episodes() if e.get("date") != args.date]
+    episodes.insert(
+        0,
+        {
+            "date": args.date,
+            "title": title,
+            "summary": summary,
+            "filename": filename,
+            "bytes": size_bytes,
+            "duration_seconds": duration_sec,
+            "duration": duration_str,
+            "voice": voice,
+            "published_at": published_at,
+        },
+    )
+    episodes.sort(key=lambda e: e["date"], reverse=True)
+
+    max_ep = int(cfg.get("max_episodes", 60))
+    if len(episodes) > max_ep:
+        removed = episodes[max_ep:]
+        episodes = episodes[:max_ep]
+        for old in removed:
+            old_mp3 = EPISODES_DIR / old["filename"]
+            if old_mp3.is_file():
+                old_mp3.unlink()
+
+    save_episodes(episodes)
+    write_feed_and_index(cfg, episodes)
+
+    pushed = False
+    if args.push:
+        git_push_docs(args.date)
+        pushed = True
+
+    base_url = cfg["base_url"].rstrip("/")
+    print(
+        json.dumps(
+            {
+                "status": "published",
+                "date": args.date,
+                "mp3_path": str(mp3_path),
+                "bytes": size_bytes,
+                "duration": duration_str,
+                "feed_path": str(FEED_PATH),
+                "rss_url": f"{base_url}/feed.xml",
+                "audio_url": f"{base_url}/episodes/{filename}",
+                "pushed": pushed,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+
+
+def cmd_rebuild_feed(_args: argparse.Namespace) -> None:
+    cfg = load_config()
+    episodes = load_episodes()
+    write_feed_and_index(cfg, episodes)
+    print(
+        json.dumps(
+            {
+                "status": "rebuilt",
+                "episode_count": len(episodes),
+                "feed_path": str(FEED_PATH),
+                "rss_url": f"{cfg['base_url'].rstrip('/')}/feed.xml",
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+
+
+def cmd_init_config(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    if args.base_url:
+        cfg["base_url"] = args.base_url.rstrip("/")
+    if args.voice:
+        cfg["voice"] = args.voice
+    if args.title:
+        cfg["podcast_title"] = args.title
+    save_config(cfg)
+    episodes = load_episodes()
+    write_feed_and_index(cfg, episodes)
+    print(
+        json.dumps(
+            {
+                "status": "configured",
+                "base_url": cfg["base_url"],
+                "rss_url": f"{cfg['base_url']}/feed.xml",
+                "voice": cfg["voice"],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Daily News Podcast TTS & GitHub Pages RSS publisher"
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_pub = sub.add_parser("publish", help="Generate MP3 and update RSS feed")
+    p_pub.add_argument("--date", required=True, help="Episode date (YYYY-MM-DD)")
+    p_pub.add_argument("--script", required=True, help="Path to UTF-8 spoken script text file")
+    p_pub.add_argument("--title", help="Episode title")
+    p_pub.add_argument("--summary", help="Episode summary/show notes")
+    p_pub.add_argument("--voice", help="edge-tts voice (e.g. zh-TW-HsiaoChenNeural or zh-TW-YunJheNeural)")
+    p_pub.add_argument("--rate", help="Speech rate (e.g. +0%, +5%)")
+    p_pub.add_argument("--push", action="store_true", help="Commit & push docs/ to GitHub")
+    p_pub.set_defaults(func=cmd_publish)
+
+    p_reb = sub.add_parser("rebuild-feed", help="Regenerate docs/feed.xml and docs/index.html")
+    p_reb.set_defaults(func=cmd_rebuild_feed)
+
+    p_cfg = sub.add_parser("init-config", help="Update podcast_config.json and rebuild RSS")
+    p_cfg.add_argument("--base-url", help="GitHub Pages URL (e.g. https://USER.github.io/daily-news-podcast)")
+    p_cfg.add_argument("--voice", help="Default edge-tts voice")
+    p_cfg.add_argument("--title", help="Podcast channel title")
+    p_cfg.set_defaults(func=cmd_init_config)
+
+    return parser
+
+
+def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    parser = build_parser()
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
