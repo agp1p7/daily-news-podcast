@@ -102,7 +102,7 @@ def format_duration(seconds: int) -> str:
 
 
 async def synthesize_edge_tts(
-    text: str, output_path: Path, voice: str, rate: str
+    text: str, output_path: Path, voice: str, rate: str, pitch: str = "+0Hz"
 ) -> None:
     try:
         import edge_tts  # type: ignore
@@ -112,8 +112,97 @@ async def synthesize_edge_tts(
         ) from exc
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate)
+    communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate, pitch=pitch)
     await communicate.save(str(output_path))
+
+
+def strip_id3v2(mp3_bytes: bytes) -> bytes:
+    """Strip leading ID3v2 tag if present so CBR MP3 segments can be concatenated cleanly."""
+    if len(mp3_bytes) >= 10 and mp3_bytes[:3] == b"ID3":
+        size = (
+            ((mp3_bytes[6] & 0x7F) << 21)
+            | ((mp3_bytes[7] & 0x7F) << 14)
+            | ((mp3_bytes[8] & 0x7F) << 7)
+            | (mp3_bytes[9] & 0x7F)
+        )
+        return mp3_bytes[10 + size :]
+    return mp3_bytes
+
+
+def parse_dialogue_segments(script_text: str) -> list[tuple[str, str]]:
+    """
+    Parse lines prefixed with A:/B: (or 小雨:/阿哲:, HostA:/HostB:) into (speaker, text) turns.
+    Falls back to single-speaker ('A') if no speaker prefixes are used.
+    """
+    import re
+
+    pattern = re.compile(
+        r"^(?:(A|小雨|女|HostA)|(B|阿哲|雲哲|男|HostB))\s*[:：]\s*(.+)$",
+        re.IGNORECASE,
+    )
+    turns: list[tuple[str, str]] = []
+    has_prefix = False
+    for raw_line in script_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        m = pattern.match(line)
+        if m:
+            has_prefix = True
+            speaker = "A" if m.group(1) else "B"
+            text = m.group(3).strip()
+        else:
+            speaker = turns[-1][0] if turns else "A"
+            text = line
+        if not text:
+            continue
+        if turns and turns[-1][0] == speaker:
+            turns[-1] = (speaker, f"{turns[-1][1]} {text}")
+        else:
+            turns.append((speaker, text))
+    if not has_prefix:
+        return [("A", script_text.strip())]
+    return turns
+
+
+async def synthesize_dialogue_mp3(
+    script_text: str,
+    output_path: Path,
+    voice_a: str,
+    voice_b: str,
+    rate: str,
+) -> None:
+    import tempfile
+
+    turns = parse_dialogue_segments(script_text)
+    if len(turns) == 1:
+        v = voice_a if turns[0][0] == "A" else voice_b
+        await synthesize_edge_tts(turns[0][1], output_path, voice=v, rate=rate)
+        return
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+
+        async def synth_one(idx: int, speaker: str, text: str) -> Path:
+            seg_path = tmp / f"seg_{idx:03d}.mp3"
+            voice = voice_a if speaker == "A" else voice_b
+            pitch = "+2Hz" if speaker == "A" else "-2Hz"
+            await synthesize_edge_tts(text, seg_path, voice=voice, rate=rate, pitch=pitch)
+            return seg_path
+
+        # Synthesize sequentially or in small batches to avoid edge-tts rate limiting
+        sem = asyncio.Semaphore(3)
+
+        async def guarded(idx: int, speaker: str, text: str) -> Path:
+            async with sem:
+                return await synth_one(idx, speaker, text)
+
+        seg_paths = await asyncio.gather(
+            *(guarded(i, spk, txt) for i, (spk, txt) in enumerate(turns))
+        )
+        chunks = [strip_id3v2(p.read_bytes()) for p in seg_paths]
+        output_path.write_bytes(b"".join(chunks))
 
 
 def load_episodes() -> list[dict[str, Any]]:
@@ -284,12 +373,17 @@ def cmd_publish(args: argparse.Namespace) -> None:
     if not script_text:
         raise SystemExit("ERROR: Script file is empty.")
 
-    voice = args.voice or cfg.get("voice", "zh-TW-HsiaoChenNeural")
-    rate = args.rate or cfg.get("rate", "+0%")
+    voice = args.voice or cfg.get("voice", "zh-TW-HsiaoYuNeural")
+    voice_b = args.voice_b or cfg.get("voice_b", "zh-TW-YunJheNeural")
+    rate = args.rate or cfg.get("rate", "+18%")
     filename = f"{args.date}.mp3"
     mp3_path = EPISODES_DIR / filename
 
-    asyncio.run(synthesize_edge_tts(script_text, mp3_path, voice=voice, rate=rate))
+    asyncio.run(
+        synthesize_dialogue_mp3(
+            script_text, mp3_path, voice_a=voice, voice_b=voice_b, rate=rate
+        )
+    )
 
     size_bytes = mp3_path.stat().st_size
     duration_sec = estimate_mp3_duration_seconds(mp3_path)
@@ -407,8 +501,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_pub.add_argument("--script", required=True, help="Path to UTF-8 spoken script text file")
     p_pub.add_argument("--title", help="Episode title")
     p_pub.add_argument("--summary", help="Episode summary/show notes")
-    p_pub.add_argument("--voice", help="edge-tts voice (e.g. zh-TW-HsiaoChenNeural or zh-TW-YunJheNeural)")
-    p_pub.add_argument("--rate", help="Speech rate (e.g. +0%, +5%)")
+    p_pub.add_argument("--voice", help="Host A edge-tts voice (e.g. zh-TW-HsiaoYuNeural)")
+    p_pub.add_argument("--voice-b", help="Host B edge-tts voice (e.g. zh-TW-YunJheNeural)")
+    p_pub.add_argument("--rate", help="Speech rate (e.g. +15%, +20%)")
     p_pub.add_argument("--push", action="store_true", help="Commit & push docs/ to GitHub")
     p_pub.set_defaults(func=cmd_publish)
 

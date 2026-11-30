@@ -7,7 +7,8 @@
   "language": "zh-TW",
   "category": "News",
   "subcategory": "Daily News",
-  "voice": "zh-TW-HsiaoChenNeural",
-  "rate": "+0%",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "voice_b": "zh-TW-YunJheNeural",
+  "rate": "+18%",
   "max_episodes": 60
 }
