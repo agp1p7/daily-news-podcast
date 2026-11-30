@@ -1,3 +1,4 @@
 .env
+gcp-tts-key.json
 __pycache__/
 *.pyc

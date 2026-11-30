@@ -411,6 +411,77 @@ def synthesize_gemini_tts(
     output_path.write_bytes(mp3_bytes)
 
 
+def synthesize_google_cloud_tts(
+    script_text: str,
+    output_path: Path,
+    voice_name: str = "cmn-TW-Wavenet-A",
+    speed: float = 1.15,
+) -> None:
+    try:
+        from google.cloud import texttospeech  # type: ignore
+    except ImportError as exc:
+        raise SystemExit(
+            "ERROR: `google-cloud-texttospeech` is not installed. Run `pip install google-cloud-texttospeech` first."
+        ) from exc
+
+    import os
+
+    key_path = ROOT_DIR / "gcp-tts-key.json"
+    if key_path.is_file():
+        client = texttospeech.TextToSpeechClient.from_service_account_json(str(key_path))
+    elif os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+        client = texttospeech.TextToSpeechClient()
+    else:
+        raise SystemExit(
+            f"ERROR: Google Cloud TTS key not found at {key_path}."
+        )
+
+    turns = parse_dialogue_segments(script_text)
+    clean_text = "\n\n".join(txt for _, txt in turns)
+    # Google Cloud TTS limit is 5000 bytes per request; ~900 CJK chars is ~2700 bytes.
+    chunks = _chunk_paragraphs(clean_text, max_chars=900)
+
+    lang_code = "-".join(voice_name.split("-")[:2]) if "-" in voice_name else "cmn-TW"
+    voice_params = texttospeech.VoiceSelectionParams(
+        language_code=lang_code,
+        name=voice_name,
+    )
+    # Chirp3-HD voices do not always accept speaking_rate; fallback to 1.0 + ffmpeg if needed
+    is_chirp = "Chirp" in voice_name
+    audio_config = texttospeech.AudioConfig(
+        audio_encoding=texttospeech.AudioEncoding.MP3 if not is_chirp else texttospeech.AudioEncoding.LINEAR16,
+        speaking_rate=1.0 if is_chirp else speed,
+        sample_rate_hertz=24000,
+    )
+
+    if is_chirp:
+        pcm_parts: list[bytes] = []
+        for chunk in chunks:
+            resp = client.synthesize_speech(
+                input=texttospeech.SynthesisInput(text=chunk),
+                voice=voice_params,
+                audio_config=audio_config,
+            )
+            # Strip 44-byte WAV header if present
+            raw = resp.audio_content
+            pcm_parts.append(raw[44:] if raw[:4] == b"RIFF" else raw)
+        mp3_bytes = pcm_to_mp3(b"".join(pcm_parts), sample_rate=24000, bit_rate=64, speed=speed)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(mp3_bytes)
+    else:
+        mp3_parts: list[bytes] = []
+        for idx, chunk in enumerate(chunks):
+            resp = client.synthesize_speech(
+                input=texttospeech.SynthesisInput(text=chunk),
+                voice=voice_params,
+                audio_config=audio_config,
+            )
+            data = resp.audio_content
+            mp3_parts.append(data if idx == 0 else strip_id3v2(data))
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(b"".join(mp3_parts))
+
+
 def load_episodes() -> list[dict[str, Any]]:
     if not EPISODES_META_PATH.is_file():
         return []
@@ -588,7 +659,14 @@ def cmd_publish(args: argparse.Namespace) -> None:
     filename = f"{args.date}.mp3"
     mp3_path = EPISODES_DIR / filename
 
-    if engine == "gemini":
+    if engine == "google_tts":
+        synthesize_google_cloud_tts(
+            script_text,
+            mp3_path,
+            voice_name=cfg.get("google_tts_voice", "cmn-TW-Wavenet-A"),
+            speed=float(cfg.get("google_tts_speed", 1.15)),
+        )
+    elif engine == "gemini":
         synthesize_gemini_tts(
             script_text,
             mp3_path,
@@ -722,7 +800,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pub.add_argument("--script", required=True, help="Path to UTF-8 spoken script text file")
     p_pub.add_argument("--title", help="Episode title")
     p_pub.add_argument("--summary", help="Episode summary/show notes")
-    p_pub.add_argument("--engine", choices=["edge", "gemini"], help="TTS engine (edge or gemini)")
+    p_pub.add_argument("--engine", choices=["edge", "gemini", "google_tts"], help="TTS engine (edge, gemini, or google_tts)")
     p_pub.add_argument("--voice", help="Host A edge-tts voice (e.g. zh-TW-HsiaoYuNeural)")
     p_pub.add_argument("--voice-b", help="Host B edge-tts voice (e.g. zh-TW-YunJheNeural)")
     p_pub.add_argument("--rate", help="Speech rate (e.g. +15%%, +20%%)")
