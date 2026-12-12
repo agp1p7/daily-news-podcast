@@ -7,7 +7,7 @@
     <link>https://agp1p7.github.io/daily-news-podcast/</link>
     <language>zh-TW</language>
     <description>每日於台北時間 08:00 自動整理過去 24 小時內最具全球影響力的國際政治、外交、金融與總體經濟新聞，經交叉查證後以繁體中文專業播報。</description>
-    <lastBuildDate>Fri, 11 Dec 2026 09:07:24 +0800</lastBuildDate>
+    <lastBuildDate>Sat, 12 Dec 2026 08:38:18 +0800</lastBuildDate>
     <atom:link href="https://agp1p7.github.io/daily-news-podcast/feed.xml" rel="self" type="application/rss+xml" />
     <itunes:author>每日國際政經新聞</itunes:author>
     <itunes:subtitle>每天早晨快速掌握全球政治、外交、金融與經濟大事</itunes:subtitle>
@@ -23,6 +23,16 @@
       <title>每日國際政經新聞</title>
       <link>https://agp1p7.github.io/daily-news-podcast/</link>
     </image>
+    <item>
+      <title>2026-12-12｜每日國際政經新聞</title>
+      <description>俄烏假日停火與大規模換囚拍板，中美元首即將邁阿密會面，日本拋出創紀錄防衛計畫，油價重挫約百分之六。</description>
+      <itunes:summary>俄烏假日停火與大規模換囚拍板，中美元首即將邁阿密會面，日本拋出創紀錄防衛計畫，油價重挫約百分之六。</itunes:summary>
+      <guid isPermaLink="false">daily-news-briefing-2026-12-12</guid>
+      <pubDate>Sat, 12 Dec 2026 08:38:18 +0800</pubDate>
+      <enclosure url="https://agp1p7.github.io/daily-news-podcast/episodes/2026-12-12.mp3?v=1797035898" length="3516557" type="audio/mpeg" />
+      <itunes:duration>07:19</itunes:duration>
+      <itunes:explicit>false</itunes:explicit>
+    </item>
     <item>
       <title>2026-12-11｜每日國際政經新聞</title>
       <description>以色列國會通過信任投票，艾森科特就任總理；美國通膨引發美股重挫；AI 算力基建融資警訊。</description>
