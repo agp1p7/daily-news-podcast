@@ -7,7 +7,7 @@
     <link>https://agp1p7.github.io/daily-news-podcast/</link>
     <language>zh-TW</language>
     <description>每日於台北時間 08:00 自動整理過去 24 小時內最具全球影響力的國際政治、外交、金融與總體經濟新聞，經交叉查證後以繁體中文專業播報。</description>
-    <lastBuildDate>Sun, 20 Dec 2026 08:33:31 +0800</lastBuildDate>
+    <lastBuildDate>Mon, 21 Dec 2026 08:32:38 +0800</lastBuildDate>
     <atom:link href="https://agp1p7.github.io/daily-news-podcast/feed.xml" rel="self" type="application/rss+xml" />
     <itunes:author>每日國際政經新聞</itunes:author>
     <itunes:subtitle>每天早晨快速掌握全球政治、外交、金融與經濟大事</itunes:subtitle>
@@ -23,6 +23,16 @@
       <title>每日國際政經新聞</title>
       <link>https://agp1p7.github.io/daily-news-podcast/</link>
     </image>
+    <item>
+      <title>2026-12-21｜每日國際政經新聞</title>
+      <description>克里米亞大橋遇襲鐵路停駛、伊朗能源缺口全國停班、貝魯特槍擊、以色列內外承壓、杜特蒂接受免職、波蘭重開駐敘使館，聖誕週市場聚焦人行利率與油價。</description>
+      <itunes:summary>克里米亞大橋遇襲鐵路停駛、伊朗能源缺口全國停班、貝魯特槍擊、以色列內外承壓、杜特蒂接受免職、波蘭重開駐敘使館，聖誕週市場聚焦人行利率與油價。</itunes:summary>
+      <guid isPermaLink="false">daily-news-briefing-2026-12-21</guid>
+      <pubDate>Mon, 21 Dec 2026 08:32:38 +0800</pubDate>
+      <enclosure url="https://agp1p7.github.io/daily-news-podcast/episodes/2026-12-21.mp3?v=1797813158" length="4916708" type="audio/mpeg" />
+      <itunes:duration>05:05</itunes:duration>
+      <itunes:explicit>false</itunes:explicit>
+    </item>
     <item>
       <title>2026-12-20｜每日國際政經新聞</title>
       <description>法國與以色列抗議升溫、荷姆茲海峽油輪起火、聯合國維和部隊退場拍板，俄烏聖誕停火前攻防、美擴大制裁古巴，西班牙組閣卡關與美國購物潮創高。</description>
