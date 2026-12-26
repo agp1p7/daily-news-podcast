@@ -7,7 +7,7 @@
     <link>https://agp1p7.github.io/daily-news-podcast/</link>
     <language>zh-TW</language>
     <description>每日於台北時間 08:00 自動整理過去 24 小時內最具全球影響力的國際政治、外交、金融與總體經濟新聞，經交叉查證後以繁體中文專業播報。</description>
-    <lastBuildDate>Fri, 25 Dec 2026 08:36:28 +0800</lastBuildDate>
+    <lastBuildDate>Sat, 26 Dec 2026 08:35:24 +0800</lastBuildDate>
     <atom:link href="https://agp1p7.github.io/daily-news-podcast/feed.xml" rel="self" type="application/rss+xml" />
     <itunes:author>每日國際政經新聞</itunes:author>
     <itunes:subtitle>每天早晨快速掌握全球政治、外交、金融與經濟大事</itunes:subtitle>
@@ -23,6 +23,16 @@
       <title>每日國際政經新聞</title>
       <link>https://agp1p7.github.io/daily-news-podcast/</link>
     </image>
+    <item>
+      <title>2026-12-26｜每日國際政經新聞</title>
+      <description>俄烏停火屆滿基輔再遭飛彈攻擊、日本創紀錄預算與駐日美軍經費、中國人行穩股市訊號、聖誕日亞股收黑、孟加拉哈西娜宣布返國、中東多線摩擦、教宗聖誕文告。</description>
+      <itunes:summary>俄烏停火屆滿基輔再遭飛彈攻擊、日本創紀錄預算與駐日美軍經費、中國人行穩股市訊號、聖誕日亞股收黑、孟加拉哈西娜宣布返國、中東多線摩擦、教宗聖誕文告。</itunes:summary>
+      <guid isPermaLink="false">daily-news-briefing-2026-12-26</guid>
+      <pubDate>Sat, 26 Dec 2026 08:35:24 +0800</pubDate>
+      <enclosure url="https://agp1p7.github.io/daily-news-podcast/episodes/2026-12-26.mp3?v=1798245324" length="6844388" type="audio/mpeg" />
+      <itunes:duration>07:06</itunes:duration>
+      <itunes:explicit>false</itunes:explicit>
+    </item>
     <item>
       <title>2026-12-25｜每日國際政經新聞</title>
       <description>川普將簽對中晶片法案、歐美股市平安夜收紅、俄烏聖誕停火首日維持、波斯灣油輪遇襲、東京核心通膨重返3.1%、歐洲央行擬暫停升息、古巴停電危機迎聖誕。</description>
