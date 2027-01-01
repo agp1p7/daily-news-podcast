@@ -7,7 +7,7 @@
     <link>https://agp1p7.github.io/daily-news-podcast/</link>
     <language>zh-TW</language>
     <description>每日於台北時間 08:00 自動整理過去 24 小時內最具全球影響力的國際政治、外交、金融與總體經濟新聞，經交叉查證後以繁體中文專業播報。</description>
-    <lastBuildDate>Thu, 31 Dec 2026 08:34:11 +0800</lastBuildDate>
+    <lastBuildDate>Fri, 01 Jan 2027 08:35:13 +0800</lastBuildDate>
     <atom:link href="https://agp1p7.github.io/daily-news-podcast/feed.xml" rel="self" type="application/rss+xml" />
     <itunes:author>每日國際政經新聞</itunes:author>
     <itunes:subtitle>每天早晨快速掌握全球政治、外交、金融與經濟大事</itunes:subtitle>
@@ -23,6 +23,16 @@
       <title>每日國際政經新聞</title>
       <link>https://agp1p7.github.io/daily-news-podcast/</link>
     </image>
+    <item>
+      <title>2027-01-01｜每日國際政經新聞</title>
+      <description>美伊升級傳聞推升油價與美債殖利率、美股連四黑封關，美國精煉銅關稅元旦上路銅價暴漲，聯合國首位女性代理秘書長波拉德就任、駐黎巴嫩維和部隊撤離，俄烏完成一千四百人換俘，中國製造業指數連三月收縮並通過金融法。</description>
+      <itunes:summary>美伊升級傳聞推升油價與美債殖利率、美股連四黑封關，美國精煉銅關稅元旦上路銅價暴漲，聯合國首位女性代理秘書長波拉德就任、駐黎巴嫩維和部隊撤離，俄烏完成一千四百人換俘，中國製造業指數連三月收縮並通過金融法。</itunes:summary>
+      <guid isPermaLink="false">daily-news-briefing-2027-01-01</guid>
+      <pubDate>Fri, 01 Jan 2027 08:35:13 +0800</pubDate>
+      <enclosure url="https://agp1p7.github.io/daily-news-podcast/episodes/2027-01-01.mp3?v=1798763713" length="7010660" type="audio/mpeg" />
+      <itunes:duration>07:16</itunes:duration>
+      <itunes:explicit>false</itunes:explicit>
+    </item>
     <item>
       <title>2026-12-31｜每日國際政經新聞</title>
       <description>聯準會紀要鷹派訊號拖累美股連三黑、道瓊失守五萬點，俄烏交換戰俘並啟動跨年四十八小時停火，沙烏地吉贊油輪遇襲，亞歐銀行緊急防堵人工智慧網攻，美法官裁定川普社群付費搶先機制恐違憲，中國推進金融法與人工智慧法審議。</description>
