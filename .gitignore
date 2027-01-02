@@ -2,3 +2,5 @@
 gcp-tts-key.json
 __pycache__/
 *.pyc
+_edge_*/
+_tts_*/
